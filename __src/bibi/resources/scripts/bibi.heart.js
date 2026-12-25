@@ -965,13 +965,8 @@ L.loadPackage = () => O.openDocument(B.Package.Source).then(L.loadPackage.proces
 
 L.createCover = () => {
     const VCover = I.Veil.Cover, PCover = I.Panel.BookInfo.Cover;
-    VCover.Info.innerHTML = PCover.Info.innerHTML = (() => {
-        const BookID = [];
-        if(B.Title)     BookID.push(`<strong>${ L.createCover.optimizeString(B.Title)     }</strong>`);
-        if(B.Creator)   BookID.push(    `<em>${ L.createCover.optimizeString(B.Creator)   }</em>`    );
-        if(B.Publisher) BookID.push(  `<span>${ L.createCover.optimizeString(B.Publisher) }</span>`  );
-        return BookID.join(' ');
-    })();
+    L.createCover.fillInfo(VCover.Info);
+    L.createCover.fillInfo(PCover.Info);
     return Promise.resolve(new Promise((resolve, reject) => {
         if(!B.CoverImage.Source || !B.CoverImage.Source.Path) return reject();
         let TimedOut = false;
@@ -991,9 +986,27 @@ L.createCover = () => {
         PCover.insertBefore(I.getBookIcon(), PCover.Info);
     }));
 };
-    L.createCover.optimizeString = (Str) => `<span>` + Str.replace(
-        /([ 　・／]+)/g, '</span><span>$1'
-    ) + `</span>`;
+    L.createCover.fillInfo = (Info) => {
+        while(Info.firstChild) Info.removeChild(Info.firstChild);
+        const Parts = [];
+        if(B.Title)     Parts.push(['strong', B.Title]);
+        if(B.Creator)   Parts.push(['em',     B.Creator]);
+        if(B.Publisher) Parts.push(['span',   B.Publisher]);
+        Parts.forEach((Part, Index) => {
+            if(Index) Info.appendChild(document.createTextNode(' '));
+            const Wrapper = document.createElement(Part[0]);
+            L.createCover.appendOptimizedString(Wrapper, Part[1]);
+            Info.appendChild(Wrapper);
+        });
+    };
+    L.createCover.appendOptimizedString = (Parent, Str) => {
+        Str.replace(/([ 　・／]+)/g, '\u0000$1\u0000').split('\u0000').forEach(Chunk => {
+            if(!Chunk) return;
+            const Span = document.createElement('span');
+            Span.textContent = Chunk;
+            Parent.appendChild(Span);
+        });
+    };
 
 
 L.loadNavigation = () => O.openDocument(B.Nav.Source).then(Doc => {
@@ -1002,13 +1015,14 @@ L.loadNavigation = () => O.openDocument(B.Nav.Source).then(Doc => {
     const NavContent = document.createDocumentFragment();
     if(B.Nav.Type == 'Navigation Document') {
         sML.forEach(Doc.querySelectorAll('nav'))(Nav => {
+            const SafeNav = document.createElement('nav');
             switch(Nav.getAttribute('epub:type')) {
-                case 'toc':       Nav.classList.add('bibi-nav-toc'); break;
-                case 'landmarks': Nav.classList.add('bibi-nav-landmarks'); break;
-                case 'page-list': Nav.classList.add('bibi-nav-page-list'); break;
+                case 'toc':       SafeNav.classList.add('bibi-nav-toc'); break;
+                case 'landmarks': SafeNav.classList.add('bibi-nav-landmarks'); break;
+                case 'page-list': SafeNav.classList.add('bibi-nav-page-list'); break;
             }
-            sML.forEach(Nav.getElementsByTagName('*'))(Ele => Ele.removeAttribute('style'));
-            NavContent.appendChild(Nav);
+            L.copySafeNavigationChildren(Nav, SafeNav);
+            NavContent.appendChild(SafeNav);
         });
     } else {
         const makeNavULTree = (Ele) => {
@@ -1022,7 +1036,8 @@ L.loadNavigation = () => O.openDocument(B.Nav.Source).then(Doc => {
                 const Text = NavPoint.getElementsByTagName('text')[0];
                 if(!UL) UL = document.createElement('ul');
                 const LI = sML.create('li', { id: NavPoint.getAttribute('id') }); LI.setAttribute('playorder', NavPoint.getAttribute('playorder'));
-                const A  = sML.create('a', { href: Content.getAttribute('src'), innerHTML: Text.innerHTML.trim() });
+                const A  = sML.create('a', { href: Content.getAttribute('src') });
+                A.textContent = Text.textContent.trim();
                 UL.appendChild(LI).appendChild(A);
                 const ChildUL = makeNavULTree(NavPoint);
                 if(ChildUL) LI.appendChild(ChildUL);
@@ -1037,6 +1052,36 @@ L.loadNavigation = () => O.openDocument(B.Nav.Source).then(Doc => {
     if(B.Nav.Source.Of.length == 1) B.Nav.Source.Content = '';
     return PNav;
 });
+L.copySafeNavigationChildren = (Source, Dest) => {
+    sML.forEach(Source.childNodes)(Child => {
+        if(Child.nodeType == 3) {
+            Dest.appendChild(document.createTextNode(Child.nodeValue));
+            return;
+        }
+        if(Child.nodeType != 1) return;
+        const Tag = Child.tagName.toLowerCase();
+        if(!L.copySafeNavigationChildren.AllowedTags[Tag]) {
+            L.copySafeNavigationChildren(Child, Dest);
+            return;
+        }
+        const Safe = document.createElement(Tag);
+        if(Child.id) Safe.id = Child.id;
+        if(Child.hasAttribute('hidden')) Safe.setAttribute('hidden', Child.getAttribute('hidden'));
+        const EpubType = Child.getAttribute('epub:type');
+        if(EpubType) Safe.setAttribute('epub:type', EpubType);
+        if(Tag == 'a') {
+            const HRef = Child.getAttribute('href') || Child.getAttribute('xlink:href');
+            if(HRef) Safe.setAttribute('href', HRef);
+        }
+        L.copySafeNavigationChildren(Child, Safe);
+        Dest.appendChild(Safe);
+    });
+};
+L.copySafeNavigationChildren.AllowedTags = {
+    nav: true, ol: true, ul: true, li: true, a: true, span: true,
+    h1: true, h2: true, h3: true, h4: true, h5: true, h6: true,
+    p: true, ruby: true, rb: true, rt: true, rp: true
+};
 
 
 L.coordinateLinkages = (BasePath, RootElement, InNav) => {
